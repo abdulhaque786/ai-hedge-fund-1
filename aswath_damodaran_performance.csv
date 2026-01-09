@@ -1,0 +1,2 @@
+Analyst,Initial_Capital,Final_Value,Total_Return_Percent,Annualized_Return_Percent,Volatility_Percent,Sharpe_Ratio,Max_Drawdown_Percent,Win_Rate_Percent,Average_Confidence,Buy_Rate_Percent,Hold_Rate_Percent,Sell_Rate_Percent,Absolute_Profit
+Aswath Damodaran,1000000,1421177.5178611618,42.12,12.43,5.65,1.85,1.89,83.3,83.0,25.0,61.7,13.3,421177.52

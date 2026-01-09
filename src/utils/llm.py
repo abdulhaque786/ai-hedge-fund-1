@@ -35,8 +35,8 @@ def call_llm(
         model_name, model_provider = get_agent_model_config(state, agent_name)
     else:
         # Use system defaults when no state or agent_name is provided
-        model_name = "gpt-4.1"
-        model_provider = "OPENAI"
+        model_name = "gpt-4o"
+        model_provider = "OpenAI"
 
     # Extract API keys from state if available
     api_keys = None
@@ -56,6 +56,7 @@ def call_llm(
         )
 
     # Call the LLM with retries
+    last_error = None
     for attempt in range(max_retries):
         try:
             # Call the LLM
@@ -66,15 +67,50 @@ def call_llm(
                 parsed_result = extract_json_from_response(result.content)
                 if parsed_result:
                     return pydantic_model(**parsed_result)
+                else:
+                    raise ValueError(f"Could not extract valid JSON from response: {result.content[:200]}...")
             else:
-                return result
+                # For structured output, validate the result
+                if isinstance(result, pydantic_model):
+                    return result
+                elif hasattr(result, 'content'):
+                    # Try to parse as JSON if it's a message object
+                    try:
+                        import json
+                        parsed_result = json.loads(result.content)
+                        return pydantic_model(**parsed_result)
+                    except (json.JSONDecodeError, TypeError):
+                        # Try to extract JSON from markdown
+                        parsed_result = extract_json_from_response(result.content)
+                        if parsed_result:
+                            return pydantic_model(**parsed_result)
+                        else:
+                            raise ValueError(f"Could not parse response: {result.content[:200]}...")
+                else:
+                    # Direct dictionary response
+                    try:
+                        return pydantic_model(**result)
+                    except Exception:
+                        raise ValueError(f"Invalid response format: {str(result)[:200]}...")
 
         except Exception as e:
+            last_error = e
             if agent_name:
-                progress.update_status(agent_name, None, f"Error - retry {attempt + 1}/{max_retries}")
+                progress.update_status(agent_name, None, f"LLM error - retry {attempt + 1}/{max_retries}: {str(e)[:50]}")
+            
+            print(f"⚠️  LLM call attempt {attempt + 1} failed for {agent_name}: {e}")
+            
+            # Print more details for debugging
+            if attempt == 0:  # Only on first attempt to avoid spam
+                print(f"   Debug info: model={model_name}, provider={model_provider}")
+                if hasattr(e, '__dict__'):
+                    print(f"   Error details: {str(e)[:100]}...")
 
             if attempt == max_retries - 1:
-                print(f"Error in LLM call after {max_retries} attempts: {e}")
+                print(f"❌ LLM call failed after {max_retries} attempts for {agent_name}")
+                print(f"   Model: {model_name} ({model_provider})")
+                print(f"   Final error: {last_error}")
+                
                 # Use default_factory if provided, otherwise create a basic default
                 if default_factory:
                     return default_factory()
@@ -107,17 +143,58 @@ def create_default_response(model_class: type[BaseModel]) -> BaseModel:
 
 
 def extract_json_from_response(content: str) -> dict | None:
-    """Extracts JSON from markdown-formatted response."""
+    """Extracts JSON from markdown-formatted response or plain text."""
+    import json
+    import re
+    
     try:
-        json_start = content.find("```json")
-        if json_start != -1:
-            json_text = content[json_start + 7 :]  # Skip past ```json
-            json_end = json_text.find("```")
-            if json_end != -1:
-                json_text = json_text[:json_end].strip()
-                return json.loads(json_text)
+        # First, try to parse the entire content as JSON
+        try:
+            return json.loads(content.strip())
+        except json.JSONDecodeError:
+            pass
+        
+        # Try to find JSON in markdown code blocks
+        json_patterns = [
+            r'```json\s*\n(.*?)\n```',  # ```json ... ```
+            r'```\s*\n(.*?)\n```',      # ``` ... ```
+            r'`(.*?)`',                 # `...`
+        ]
+        
+        for pattern in json_patterns:
+            matches = re.findall(pattern, content, re.DOTALL)
+            for match in matches:
+                try:
+                    return json.loads(match.strip())
+                except json.JSONDecodeError:
+                    continue
+        
+        # Try to find JSON-like structure in the text
+        # Look for { ... } patterns
+        brace_pattern = r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}'
+        matches = re.findall(brace_pattern, content, re.DOTALL)
+        for match in matches:
+            try:
+                return json.loads(match.strip())
+            except json.JSONDecodeError:
+                continue
+        
+        # Last resort: try to extract key-value pairs manually
+        # Look for patterns like "signal": "bullish", "confidence": 85.0
+        signal_match = re.search(r'"signal":\s*"([^"]+)"', content)
+        confidence_match = re.search(r'"confidence":\s*([0-9.]+)', content)
+        reasoning_match = re.search(r'"reasoning":\s*"([^"]+)"', content)
+        
+        if signal_match and confidence_match:
+            return {
+                "signal": signal_match.group(1),
+                "confidence": float(confidence_match.group(1)),
+                "reasoning": reasoning_match.group(1) if reasoning_match else "Extracted from partial response"
+            }
+            
     except Exception as e:
         print(f"Error extracting JSON from response: {e}")
+    
     return None
 
 

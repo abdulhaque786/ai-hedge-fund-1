@@ -404,10 +404,32 @@ def generate_damodaran_output(
     prompt = template.invoke({"analysis_data": json.dumps(analysis_data, indent=2), "ticker": ticker})
 
     def default_signal():
+        # Try to provide a more meaningful default based on available data
+        ticker_data = analysis_data.get(ticker, {})
+        margin_of_safety = ticker_data.get("margin_of_safety")
+        
+        if margin_of_safety is not None:
+            if margin_of_safety >= 0.25:
+                signal = "bullish"
+                confidence = 70.0
+                reasoning = f"LLM parsing failed, but DCF shows {margin_of_safety:.1%} margin of safety (>25% threshold)"
+            elif margin_of_safety <= -0.25:
+                signal = "bearish" 
+                confidence = 70.0
+                reasoning = f"LLM parsing failed, but DCF shows {margin_of_safety:.1%} margin of safety (<-25% threshold)"
+            else:
+                signal = "neutral"
+                confidence = 50.0
+                reasoning = f"LLM parsing failed, DCF shows {margin_of_safety:.1%} margin of safety (neutral range)"
+        else:
+            signal = "neutral"
+            confidence = 0.0
+            reasoning = "LLM parsing failed and insufficient data for DCF analysis"
+            
         return AswathDamodaranSignal(
-            signal="neutral",
-            confidence=0.0,
-            reasoning="Parsing error; defaulting to neutral",
+            signal=signal,
+            confidence=confidence,
+            reasoning=reasoning,
         )
 
     return call_llm(

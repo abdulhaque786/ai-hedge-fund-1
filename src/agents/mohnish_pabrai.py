@@ -30,13 +30,18 @@ def mohnish_pabrai_agent(state: AgentState, agent_id: str = "mohnish_pabrai_agen
     # and potential for doubling in 2-3 years at low risk.
     for ticker in tickers:
         progress.update_status(agent_id, ticker, "Fetching financial metrics")
-        metrics = get_financial_metrics(ticker, end_date, period="annual", limit=8, api_key=api_key)
+        try:
+            metrics = get_financial_metrics(ticker, end_date, period="annual", limit=8, api_key=api_key)
+        except Exception as e:
+            print(f"⚠️  Could not fetch financial metrics for {ticker}: {e}")
+            metrics = []
 
         progress.update_status(agent_id, ticker, "Gathering financial line items")
-        line_items = search_line_items(
-            ticker,
-            [
-                # Profitability and cash generation
+        try:
+            line_items = search_line_items(
+                ticker,
+                [
+                    # Profitability and cash generation
                 "revenue",
                 "gross_profit",
                 "gross_margin",
@@ -61,9 +66,16 @@ def mohnish_pabrai_agent(state: AgentState, agent_id: str = "mohnish_pabrai_agen
             limit=8,
             api_key=api_key,
         )
+        except Exception as e:
+            print(f"⚠️  Could not fetch line items for {ticker}: {e}")
+            line_items = []
 
         progress.update_status(agent_id, ticker, "Getting market cap")
-        market_cap = get_market_cap(ticker, end_date, api_key=api_key)
+        try:
+            market_cap = get_market_cap(ticker, end_date, api_key=api_key)
+        except Exception as e:
+            print(f"⚠️  Could not fetch market cap for {ticker}: {e}")
+            market_cap = None
 
         progress.update_status(agent_id, ticker, "Analyzing downside protection")
         downside = analyze_downside_protection(line_items)

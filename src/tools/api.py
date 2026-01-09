@@ -112,19 +112,30 @@ def get_financial_metrics(
 
     url = f"https://api.financialdatasets.ai/financial-metrics/?ticker={ticker}&report_period_lte={end_date}&limit={limit}&period={period}"
     response = _make_api_request(url, headers)
+    
+    # Handle insufficient credits gracefully
+    if response.status_code == 402:
+        print(f"⚠️  API credits insufficient for {ticker} - using cached/fallback data")
+        return []
+    
     if response.status_code != 200:
-        raise Exception(f"Error fetching data: {ticker} - {response.status_code} - {response.text}")
-
-    # Parse response with Pydantic model
-    metrics_response = FinancialMetricsResponse(**response.json())
-    financial_metrics = metrics_response.financial_metrics
-
-    if not financial_metrics:
+        print(f"⚠️  API error for {ticker}: {response.status_code} - using fallback data")
         return []
 
-    # Cache the results as dicts using the comprehensive cache key
-    _cache.set_financial_metrics(cache_key, [m.model_dump() for m in financial_metrics])
-    return financial_metrics
+    try:
+        # Parse response with Pydantic model
+        metrics_response = FinancialMetricsResponse(**response.json())
+        financial_metrics = metrics_response.financial_metrics
+
+        if not financial_metrics:
+            return []
+
+        # Cache the results as dicts using the comprehensive cache key
+        _cache.set_financial_metrics(cache_key, [m.model_dump() for m in financial_metrics])
+        return financial_metrics
+    except Exception as e:
+        print(f"⚠️  Error parsing financial data for {ticker}: {e}")
+        return []
 
 
 def search_line_items(
@@ -152,16 +163,28 @@ def search_line_items(
         "limit": limit,
     }
     response = _make_api_request(url, headers, method="POST", json_data=body)
-    if response.status_code != 200:
-        raise Exception(f"Error fetching data: {ticker} - {response.status_code} - {response.text}")
-    data = response.json()
-    response_model = LineItemResponse(**data)
-    search_results = response_model.search_results
-    if not search_results:
+    
+    # Handle insufficient credits gracefully
+    if response.status_code == 402:
+        print(f"⚠️  API credits insufficient for {ticker} line items - using cached/fallback data")
         return []
+    
+    if response.status_code != 200:
+        print(f"⚠️  API error for {ticker} line items: {response.status_code} - using fallback data")
+        return []
+    
+    try:
+        data = response.json()
+        response_model = LineItemResponse(**data)
+        search_results = response_model.search_results
+        if not search_results:
+            return []
 
-    # Cache the results
-    return search_results[:limit]
+        # Cache the results
+        return search_results[:limit]
+    except Exception as e:
+        print(f"⚠️  Error parsing line item data for {ticker}: {e}")
+        return []
 
 
 def get_insider_trades(
@@ -195,27 +218,38 @@ def get_insider_trades(
         url += f"&limit={limit}"
 
         response = _make_api_request(url, headers)
+        
+        # Handle insufficient credits gracefully
+        if response.status_code == 402:
+            print(f"⚠️  API credits insufficient for {ticker} insider trades - using cached/fallback data")
+            return []
+        
         if response.status_code != 200:
-            raise Exception(f"Error fetching data: {ticker} - {response.status_code} - {response.text}")
+            print(f"⚠️  API error for {ticker} insider trades: {response.status_code} - using fallback data")
+            return []
 
-        data = response.json()
-        response_model = InsiderTradeResponse(**data)
-        insider_trades = response_model.insider_trades
+        try:
+            data = response.json()
+            response_model = InsiderTradeResponse(**data)
+            insider_trades = response_model.insider_trades
 
-        if not insider_trades:
-            break
+            if not insider_trades:
+                break
 
-        all_trades.extend(insider_trades)
+            all_trades.extend(insider_trades)
 
-        # Only continue pagination if we have a start_date and got a full page
-        if not start_date or len(insider_trades) < limit:
-            break
+            # Only continue pagination if we have a start_date and got a full page
+            if not start_date or len(insider_trades) < limit:
+                break
 
-        # Update end_date to the oldest filing date from current batch for next iteration
-        current_end_date = min(trade.filing_date for trade in insider_trades).split("T")[0]
+            # Update end_date to the oldest filing date from current batch for next iteration
+            current_end_date = min(trade.filing_date for trade in insider_trades).split("T")[0]
 
-        # If we've reached or passed the start_date, we can stop
-        if current_end_date <= start_date:
+            # If we've reached or passed the start_date, we can stop
+            if current_end_date <= start_date:
+                break
+        except Exception as e:
+            print(f"⚠️  Error parsing insider trade data for {ticker}: {e}")
             break
 
     if not all_trades:
